@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# SHATS CYBER lab boshqaruvchisi.
+#   lab juice KALIT   Juice Shop'ni shaxsiy kalitingiz bilan ishga tushiradi
+#   lab toxtat        Juice Shop'ni to'xtatadi
+#   lab holat         ishlayaptimi-yo'qmi
+#   lab log           oxirgi xabarlar
+#   lab yordam        shu ro'yxat
+set -euo pipefail
+
+JS_VER="20.2.0"
+JS_SHA256="b52e327b15f5be7448dd36ac2da5259893e4dbb3c0c009dda45bd23bde114c7a"
+JS_URL="https://github.com/juice-shop/juice-shop/releases/download/v${JS_VER}/juice-shop-${JS_VER}_node22_linux_x64.tgz"
+LAB_HOME="${HOME}/.shats-lab"
+JS_DIR="${LAB_HOME}/juice-shop_${JS_VER}"
+PID_FILE="${LAB_HOME}/juice.pid"
+KEY_FILE="${LAB_HOME}/kalit"
+LOG_FILE="${LAB_HOME}/juice.log"
+PORT=3000
+
+mkdir -p "$LAB_HOME"
+chmod 700 "$LAB_HOME"
+
+yashil() { printf '\033[32m%s\033[0m\n' "$*"; }
+sariq() { printf '\033[33m%s\033[0m\n' "$*"; }
+qizil() { printf '\033[31m%s\033[0m\n' "$*" >&2; }
+
+ishlayapti() { [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; }
+
+manzil() {
+  if [[ -n "${CODESPACE_NAME:-}" && -n "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" ]]; then
+    echo "https://${CODESPACE_NAME}-${PORT}.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
+  else
+    echo "http://localhost:${PORT}"
+  fi
+}
+
+yukla() {
+  if [[ -f "${JS_DIR}/package.json" ]]; then return 0; fi
+  sariq "Juice Shop ${JS_VER} yuklanmoqda (taxminan 100 MB)..."
+  local tmp
+  tmp="$(mktemp "${LAB_HOME}/js.XXXXXX.tgz")"
+  curl -fL --retry 3 -o "$tmp" "$JS_URL"
+  # Yuklangan fayl aynan biz tekshirgan nusxa ekanini tasdiqlaymiz.
+  if ! echo "${JS_SHA256}  ${tmp}" | sha256sum -c --status; then
+    rm -f "$tmp"
+    qizil "Xavfsizlik: yuklangan fayl kutilgan nusxaga mos kelmadi (SHA-256). Ishga tushirilmadi."
+    exit 1
+  fi
+  tar -xzf "$tmp" -C "$LAB_HOME"
+  rm -f "$tmp"
+  yashil "Juice Shop yuklandi va tekshirildi."
+}
+
+toxtat() {
+  if ishlayapti; then
+    kill "$(cat "$PID_FILE")" 2>/dev/null || true
+    sleep 1
+  fi
+  rm -f "$PID_FILE"
+}
+
+juice() {
+  local key="${1:-}"
+  if [[ -z "$key" && -f "$KEY_FILE" ]]; then key="$(cat "$KEY_FILE")"; fi
+  if [[ ! "$key" =~ ^[0-9a-f]{32}$ ]]; then
+    qizil "Kalit noto'g'ri yoki berilmagan."
+    echo "Kalitingizni cyber.shats.uz → CTF → «Juice Shop'ni ishga tushiring» kartasidan oling va yozing:"
+    echo "  lab juice KALIT"
+    exit 1
+  fi
+  ( umask 077; printf '%s' "$key" > "$KEY_FILE" )
+  yukla
+  toxtat
+  sariq "Juice Shop ishga tushmoqda..."
+  ( cd "$JS_DIR" && NODE_ENV=ctf CTF_KEY="$key" PORT="$PORT" nohup node build/app > "$LOG_FILE" 2>&1 & echo $! > "$PID_FILE" )
+  for _ in $(seq 1 90); do
+    if curl -fs -o /dev/null "http://127.0.0.1:${PORT}/rest/admin/application-version"; then
+      yashil "Tayyor! Juice Shop ochildi: $(manzil)"
+      echo "Har bir topshiriq yechilganda yashil xabarda 40 belgili kod chiqadi — uni cyber.shats.uz ga kiriting."
+      echo "Port ochiq (Public) qilinmasin: Ports bo'limida «Private» turishi kerak."
+      return 0
+    fi
+    if ! ishlayapti; then break; fi
+    sleep 2
+  done
+  qizil "Juice Shop ishga tushmadi. Oxirgi xabarlar:"
+  tail -n 20 "$LOG_FILE" >&2 || true
+  exit 1
+}
+
+holat() {
+  if ishlayapti; then yashil "Juice Shop ishlayapti: $(manzil)"; else sariq "Juice Shop to'xtagan. Ishga tushirish: lab juice KALIT"; fi
+}
+
+yordam() {
+  cat <<'MATN'
+SHATS CYBER lab buyruqlari:
+  lab juice KALIT   Juice Shop'ni shaxsiy kalitingiz bilan ishga tushiradi
+  lab juice         oxirgi kiritilgan kalit bilan qayta ishga tushiradi
+  lab toxtat        Juice Shop'ni to'xtatadi
+  lab holat         ishlayaptimi-yo'qmi
+  lab log           Juice Shop'ning oxirgi xabarlari
+
+Kalit: cyber.shats.uz → CTF → «Juice Shop'ni ishga tushiring» kartasida.
+Qoidalar: faqat shu yerdagi Juice Shop'ga hujum qiling. Boshqa saytlar va tarmoqlarni tekshirish taqiqlanadi.
+MATN
+}
+
+case "${1:-yordam}" in
+  juice) shift; juice "${1:-}" ;;
+  toxtat|stop) toxtat; yashil "To'xtatildi." ;;
+  holat|status) holat ;;
+  log) tail -n 40 "$LOG_FILE" 2>/dev/null || sariq "Hali log yo'q." ;;
+  yukla) yukla ;;
+  salom) yashil "SHATS CYBER labiga xush kelibsiz!"; yordam; holat ;;
+  *) yordam ;;
+esac
