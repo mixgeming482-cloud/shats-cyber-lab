@@ -1,0 +1,5 @@
+.shats-lab/
+juice-shop_*/
+*.tgz
+*.log
+.env
